@@ -9,6 +9,7 @@ import {
   parseBeat,
   parseTime,
   pickVariant,
+  ProgressMilestones,
   readUtm,
   resumeFrom,
   slug,
@@ -19,6 +20,23 @@ import {
 
 const A: Variant = { id: "cut-a", source: { provider: "vimeo", id: "1" }, weight: 1 };
 const B: Variant = { id: "cut-b", source: { provider: "youtube", id: "dQw4w9WgXcQ" }, weight: 3 };
+
+test("a seek starts a new playback interval and skipped milestones can be watched later", () => {
+  const marks = new ProgressMilestones();
+  expect(marks.crossed(9, 10, 100)).toEqual([]);
+  // Seek to 90%, then play two seconds. Landing on a threshold does not earn it.
+  expect(marks.crossed(90, 91, 100)).toEqual([]);
+  expect(marks.crossed(91, 92, 100)).toEqual([]);
+  expect(marks.crossed(89.5, 90, 100)).toEqual([90]);
+  expect(marks.crossed(89.5, 90, 100)).toEqual([]);
+  expect(marks.crossed(24, 25, 100)).toEqual([25]);
+});
+
+test("a short video can cross several thresholds in one tick", () => {
+  const marks = new ProgressMilestones();
+  expect(marks.crossed(0, 1, 0)).toEqual([]);
+  expect(marks.crossed(0, 1, 1)).toEqual([25, 50, 75, 90]);
+});
 
 test("times as people write them", () => {
   expect(parseTime("6:11")).toBe(371);

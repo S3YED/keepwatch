@@ -64,6 +64,24 @@ export function displayProgress(t: number, duration: number, curve = BAR_CURVE):
   return 1 - Math.pow(1 - x, curve);
 }
 
+/** Per-session progress events for thresholds crossed during audible playback. */
+export class ProgressMilestones {
+  private reported = new Set<number>();
+
+  crossed(from: number, to: number, duration: number): number[] {
+    if (!(duration > 0) || to <= from) return [];
+    const crossed: number[] = [];
+    for (const percent of [25, 50, 75, 90]) {
+      const at = duration * percent / 100;
+      if (from < at && at <= to && !this.reported.has(percent)) {
+        this.reported.add(percent);
+        crossed.push(percent);
+      }
+    }
+    return crossed;
+  }
+}
+
 /** Once past `ctaAtSec`, the CTA stays. No CTA time means no timed CTA. */
 export function ctaVisible(furthestSec: number, ctaAtSec: number | null): boolean {
   return ctaAtSec !== null && furthestSec >= ctaAtSec;

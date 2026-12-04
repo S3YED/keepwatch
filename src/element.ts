@@ -6,6 +6,7 @@ import {
   mmss,
   parseTime,
   pickVariant,
+  ProgressMilestones,
   readUtm,
   resumeFrom,
   slug,
@@ -92,7 +93,6 @@ const AUTOPLAY_GRACE_MS = 3_500;
 const IDLE_MS = 2_500;
 const REWIND_SEC = 10;
 const DEFAULT_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-const MILESTONES = [25, 50, 75, 90];
 
 function sessionId(): string {
   const bytes = new Uint8Array(18);
@@ -253,7 +253,7 @@ export class KeepWatchElement extends HTMLElement {
     ctaShown: false,
     ctaClicked: false,
     completed: false,
-    milestones: 0,
+    milestones: new ProgressMilestones(),
   };
 
   constructor() {
@@ -358,7 +358,7 @@ export class KeepWatchElement extends HTMLElement {
     save(this.video, { variant: this.variant.id });
     if (ctaVisible(saved.furthest, this.ctaAt)) unlockGates();
 
-    this.s = { ...this.s, sid: sessionId(), ready: false, started: false, furthest: 0, watched: 0, beatAtWatched: 0, milestones: 0 };
+    this.s = { ...this.s, sid: sessionId(), ready: false, started: false, furthest: 0, watched: 0, beatAtWatched: 0, milestones: new ProgressMilestones() };
     this.cleanups.push(onAudioClaimed(this, () => void this.media?.pause().catch(() => {})));
     this.readExtras();
     this.fetchMeta();
@@ -668,8 +668,10 @@ export class KeepWatchElement extends HTMLElement {
     }
     this.syncChapter();
     if (!s.audible) return;
-    const delta = seconds - s.last;
-    if (delta > 0 && delta < 1.5) s.watched += delta;
+    const previous = s.last;
+    const delta = seconds - previous;
+    const watched = delta > 0 && delta < 1.5;
+    if (watched) s.watched += delta;
     s.last = seconds;
     s.furthest = Math.max(s.furthest, Math.floor(seconds));
     if (seconds - s.savedAt >= 2 || seconds < s.savedAt) {
@@ -682,7 +684,7 @@ export class KeepWatchElement extends HTMLElement {
       this.ctaWindow = inWindow;
       this.render();
     }
-    this.checkMilestones();
+    if (watched) this.checkMilestones(previous, seconds);
     if (s.watched - s.beatAtWatched >= BEAT_EVERY_SEC) {
       s.beatAtWatched = s.watched;
       this.beat();
@@ -731,12 +733,8 @@ export class KeepWatchElement extends HTMLElement {
   }
 
   /** keepwatch:progress at 25/50/75/90% reached with sound, once each per session. */
-  private checkMilestones() {
-    const s = this.s;
-    const d = this.duration;
-    if (!(d > 0)) return;
-    while (s.milestones < MILESTONES.length && s.furthest >= (d * MILESTONES[s.milestones]) / 100) {
-      const percent = MILESTONES[s.milestones++];
+  private checkMilestones(from: number, to: number) {
+    for (const percent of this.s.milestones.crossed(from, to, this.duration)) {
       this.dispatchEvent(
         new CustomEvent("keepwatch:progress", {
           bubbles: true,

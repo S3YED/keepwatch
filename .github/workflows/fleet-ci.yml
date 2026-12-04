@@ -1,0 +1,25 @@
+name: Keepwatch fleet CI
+
+# Dispatch on the reviewed same-repository branch. Enable only after an
+# isolated repo runner has the keepwatch-ci label and Bun 1.4.2 installed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.actor == github.repository_owner && vars.KEEPWATCH_FLEET_CI_ENABLED == 'true'
+    runs-on: [self-hosted, keepwatch-ci]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check Bun version
+        run: test "$(bun --version)" = 1.4.2
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run build

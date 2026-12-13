@@ -8,8 +8,9 @@
  *   restarts from 0:00 with sound, so nobody hears the pitch from the middle.
  * - A progress bar that runs fast early and slow late. A long video that
  *   looks a third done after the first minute loses fewer people.
- * - No seeking: the bar is a display, not a scrubber. Rewind 10s is the one
- *   way back, and it never moves `furthest`.
+ * - No seeking on that bar: it is a display, not a scrubber. Rewind 10s is
+ *   the one way back, and it never moves `furthest`. A page that wants a
+ *   scrubber asks for the linear bar (bar.ts), which shows the real position.
  * - Resume: a returning viewer continues where they left off.
  * - Timed CTA: the call to action appears when the offer starts, and stays
  *   for anyone who already reached that point.
@@ -61,6 +62,24 @@ export function displayProgress(t: number, duration: number, curve = BAR_CURVE):
   if (!(duration > 0) || !(t > 0)) return 0;
   const x = Math.min(1, t / duration);
   return 1 - Math.pow(1 - x, curve);
+}
+
+/** Per-session progress events for thresholds crossed during audible playback. */
+export class ProgressMilestones {
+  private reported = new Set<number>();
+
+  crossed(from: number, to: number, duration: number): number[] {
+    if (!(duration > 0) || to <= from) return [];
+    const crossed: number[] = [];
+    for (const percent of [25, 50, 75, 90]) {
+      const at = duration * percent / 100;
+      if (from < at && at <= to && !this.reported.has(percent)) {
+        this.reported.add(percent);
+        crossed.push(percent);
+      }
+    }
+    return crossed;
+  }
 }
 
 /** Once past `ctaAtSec`, the CTA stays. No CTA time means no timed CTA. */

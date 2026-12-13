@@ -22,6 +22,7 @@ import { plainUrl, providerName, sourceKey } from "./sources.ts";
 import { miniCorner, miniWhen, shouldFloat, type Corner } from "./mini.ts";
 import { claimAudio, installGateStyle, load, loadPrefs, onAudioClaimed, save, savePrefs, unlockGates } from "./store.ts";
 import { CSS } from "./styles.ts";
+import { browserStore, defineConvert, randomId, rememberWatched, viewer } from "./viewer.ts";
 import { CaptionsView } from "./ui/captions.ts";
 import { el, fetchText, reducedMotion } from "./ui/dom.ts";
 import { Floater } from "./ui/floating.ts";
@@ -74,6 +75,7 @@ import { parseCaptionTracks, parseVtt, pickCaptionTrack, type CaptionTrack } fro
  *   keepwatch:play, keepwatch:unmute, keepwatch:pause, keepwatch:cta-shown,
  *   keepwatch:cta-click, keepwatch:ended, keepwatch:error, and keepwatch:progress
  *   (detail.percent 25, 50, 75, 90) for pixels and tag managers. Seconds count with sound on only.
+ *   Every field and trigger, and the conversion call for thank-you pages: docs/EVENTS.md.
  *   Also keepwatch:chapter (detail.index, title, start), keepwatch:seek (detail.from, to),
  *   keepwatch:captions (detail.on, lang) and keepwatch:mini (detail.floating). These four are
  *   DOM events only; nothing new is sent to the collector.
@@ -94,11 +96,7 @@ const IDLE_MS = 2_500;
 const REWIND_SEC = 10;
 const DEFAULT_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
-function sessionId(): string {
-  const bytes = new Uint8Array(18);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 32);
-}
+const sessionId = randomId;
 
 function prefersNoAutoplay(): boolean {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -612,6 +610,15 @@ export class KeepWatchElement extends HTMLElement {
     const first = !s.started;
     if (first) {
       s.started = true;
+      // The video a later conversion on this site is credited to.
+      if (this.variant) {
+        rememberWatched(browserStore(), {
+          video: this.video,
+          variant: this.variant.id,
+          collect: this.getAttribute("collect") || undefined,
+          at: Date.now(),
+        });
+      }
       this.beat();
       const speed = Number(this.getAttribute("speed"));
       if (speed > 0 && speed !== 1 && this.controllable) {
@@ -1324,6 +1331,7 @@ export class KeepWatchElement extends HTMLElement {
     const v = this.variant;
     const s = this.s;
     if (!endpoint || !v || !s.started) return;
+    const who = viewer();
     const body: Beat = {
       sid: s.sid,
       site: location.hostname.toLowerCase(),
@@ -1340,6 +1348,8 @@ export class KeepWatchElement extends HTMLElement {
       ctaClicked: s.ctaClicked,
       completed: s.completed,
       mobile: window.matchMedia?.("(pointer: coarse)").matches ?? false,
+      viewer: who.id,
+      returning: who.returning,
       ...readUtm(location.search),
     };
     const json = JSON.stringify(body);
@@ -1360,4 +1370,5 @@ export function define(tag = "keep-watch"): void {
   if (typeof customElements !== "undefined" && !customElements.get(tag)) {
     customElements.define(tag, KeepWatchElement);
   }
+  defineConvert();
 }

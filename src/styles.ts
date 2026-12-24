@@ -6,7 +6,7 @@
  *   --kw-chrome       control pill background          (default: the accent, 78%)
  *   --kw-bar          progress fill                    (default #fff)
  *   --kw-radius       frame corners                    (default 16px)
- *   --kw-font         font family                      (default inherit)
+ *   --kw-font         font family                      (default the system sans; set `inherit` to follow the page)
  *   --kw-aspect       aspect ratio                     (default 16 / 9)
  *   --kw-captions-size, --kw-captions-color, --kw-captions-bg   the captions
  *   --kw-mini-x, --kw-mini-y   the mini player's distance from its corner (default 16px)
@@ -29,7 +29,7 @@ export const CSS = /* css */ `
   overflow: hidden;
   background: #000;
   color: var(--_on);
-  font-family: var(--kw-font, inherit);
+  font-family: var(--kw-font, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
   isolation: isolate;
   -webkit-tap-highlight-color: transparent;
 }

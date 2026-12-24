@@ -13,6 +13,8 @@ export type Saved = {
   furthest: number;
   /** The video's length as last played, so a reload knows whether `pos` was the end before the video loads. */
   duration?: number;
+  /** Which video `duration` belongs to: a page may put a new cut under the same id. */
+  source?: string;
 };
 
 const key = (video: string) => `keepwatch:${video}`;
@@ -27,6 +29,7 @@ export function load(video: string): Saved {
         pos: typeof r.pos === "number" ? r.pos : 0,
         furthest: typeof r.furthest === "number" ? r.furthest : 0,
         duration: typeof r.duration === "number" && r.duration > 0 ? r.duration : undefined,
+        source: typeof r.source === "string" ? r.source : undefined,
       };
     }
   } catch {

@@ -104,6 +104,41 @@ test("resume: a finished file starts over instead of offering its last second", 
   expect((await media(page)).time).toBeLessThan(5);
 });
 
+test("resume: a longer cut under the same id still offers the saved time", async () => {
+  const context = await chrome.newContext();
+  const page = await open(context, web.origin, `<keep-watch src="/v/29.5.mp4" video="recut" bar="linear"></keep-watch>`);
+  await withSound(page);
+  const seek = (to: number) => page.evaluate((s) => (document.querySelector("keep-watch") as unknown as { media: { seek(s: number): Promise<void> } }).media.seek(s), to);
+  await seek(26.5);
+  await until("the position is kept", () => page.evaluate(() => JSON.parse(localStorage.getItem("keepwatch:recut") ?? "{}").pos > 26));
+  await page.evaluate(() => (document.querySelector("keep-watch") as unknown as { media: { pause(): Promise<void> } }).media.pause());
+  await page.close();
+  const again = await open(context, web.origin, `<keep-watch src="/v/200.mp4" video="recut" bar="linear"></keep-watch>`);
+  await untilPhase(again, "resume");
+});
+
+test("progress: at 2x, a jump that lands a second later loses no watched time", async () => {
+  const page = await open(await chrome.newContext(), web.origin, `<keep-watch src="/v/200.mp4" speed="2" bar="linear"></keep-watch>`);
+  await withSound(page);
+  const watched = await page.evaluate(async () => {
+    const k = document.querySelector("keep-watch") as unknown as { s: { watched: number }; tick(s: number, d: number): void; seekTo(s: number): void; media: { pause(): Promise<void>; seek(s: number): Promise<void> } };
+    await k.media.pause();
+    await new Promise((r) => setTimeout(r, 1700));
+    k.media.seek = async () => {};
+    k.seekTo(49);
+    const from = k.s.watched;
+    for (let i = 1; i <= 6; i++) k.tick(49 + i * 2, 200);
+    return k.s.watched - from;
+  });
+  expect(watched).toBeCloseTo(12, 1);
+});
+
+test("the page's own font reaches the player the documented way", async () => {
+  const page = await open(await chrome.newContext(), web.origin, `<style>body { font-family: Georgia } keep-watch { font-family: inherit }</style><keep-watch src="/v/6.mp4"></keep-watch>`);
+  await untilPhase(page, "muted");
+  expect(await part(page, ".frame").evaluate((el) => getComputedStyle(el).fontFamily)).toBe("Georgia");
+});
+
 test("a new src starts a clean session: no length, sound or offer from the last video", async () => {
   const page = await open(await chrome.newContext(), web.origin, `<keep-watch src="/v/200.mp4" cta-at="0:02" cta-href="#x" collect="/collect" placement="switch"></keep-watch>`);
   await withSound(page);

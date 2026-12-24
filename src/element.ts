@@ -524,10 +524,17 @@ export class KeepWatchElement extends HTMLElement {
 
   // ------------------------------------------------------------ lifecycle
 
+  /** What plays, without a signed URL's query: that differs on every page view. */
+  private get playing(): string {
+    const source = this.variant?.source;
+    return source ? `${source.provider}:${source.id.split(/[?#]/)[0]}` : "";
+  }
+
   private begin(trigger: "auto" | "click") {
     const mode = this.getAttribute("resume") ?? "ask";
     const saved = load(this.video);
-    const at = mode === "off" ? null : resumeFrom(saved.pos, this.duration || saved.duration || Number.POSITIVE_INFINITY);
+    const stored = saved.source === this.playing ? saved.duration : undefined;
+    const at = mode === "off" ? null : resumeFrom(saved.pos, this.duration || stored || Number.POSITIVE_INFINITY);
     if (at !== null && this.controllable) {
       if (mode === "auto") {
         this.start({ sound: trigger === "click", at, resumed: true });
@@ -597,7 +604,7 @@ export class KeepWatchElement extends HTMLElement {
             return;
           }
           s.completed = true;
-          save(this.video, { pos: this.duration, duration: this.duration });
+          save(this.video, { pos: this.duration, duration: this.duration, source: this.playing });
           this.beat();
           this.emit("ended");
           if (this.getAttribute("end") === "loop") {
@@ -681,13 +688,18 @@ export class KeepWatchElement extends HTMLElement {
     if (first || next === "playing") this.emit("play");
   }
 
+  /** The most video between two positions: they arrive up to a second apart, and at 2x that second holds two. */
+  private get stride(): number {
+    return 1.5 * Math.max(1, this.rate);
+  }
+
   private tick(seconds: number, duration: number) {
     const v = this.variant!;
     const s = this.s;
     if (duration > 0) this.duration = duration;
     if (this.jump) {
       // An embed reports its old position until the jump lands. Counted, it would open the offer too early.
-      if (Math.abs(seconds - this.jump.to) > 1.5 && performance.now() < this.jump.until) return;
+      if (Math.abs(seconds - this.jump.to) > this.stride && performance.now() < this.jump.until) return;
       this.jump = null;
     }
     this.time = seconds;
@@ -702,14 +714,13 @@ export class KeepWatchElement extends HTMLElement {
     if (!s.audible) return;
     const previous = s.last;
     const delta = seconds - previous;
-    // Positions arrive up to a second apart, and a fast viewer covers more video in that second.
-    const watched = delta > 0 && delta < 1.5 * Math.max(1, this.rate);
+    const watched = delta > 0 && delta < this.stride;
     if (watched) s.watched += delta;
     s.last = seconds;
     s.furthest = Math.max(s.furthest, Math.floor(seconds));
     if (seconds - s.savedAt >= 2 || seconds < s.savedAt) {
       s.savedAt = seconds;
-      save(this.video, { variant: v.id, pos: seconds, ...(this.duration > 0 ? { duration: this.duration } : {}) });
+      save(this.video, { variant: v.id, pos: seconds, ...(this.duration > 0 ? { duration: this.duration, source: this.playing } : {}) });
     }
     this.checkCta(Math.max(s.furthest, load(this.video).furthest));
     const inWindow = this.ctaInWindow();

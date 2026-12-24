@@ -155,7 +155,7 @@ keep-watch {
   --kw-chrome: rgba(47, 107, 255, .78); /* control pills (default: the accent, 78%) */
   --kw-bar: #fff;         /* progress fill */
   --kw-radius: 16px;
-  --kw-font: inherit;
+  --kw-font: Georgia, serif;  /* or, to use the page's own font: font-family: inherit; */
   --kw-aspect: 16 / 9;
   --kw-captions-size: 20px;              /* default scales with the player */
   --kw-captions-color: #fff;

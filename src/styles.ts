@@ -6,7 +6,7 @@
  *   --kw-chrome       control pill background          (default: the accent, 78%)
  *   --kw-bar          progress fill                    (default #fff)
  *   --kw-radius       frame corners                    (default 16px)
- *   --kw-font         font family                      (default the system sans; set `inherit` to follow the page)
+ *   --kw-font         font family                      (default the system sans; to follow the page: `keep-watch { font-family: inherit }`)
  *   --kw-aspect       aspect ratio                     (default 16 / 9)
  *   --kw-captions-size, --kw-captions-color, --kw-captions-bg   the captions
  *   --kw-mini-x, --kw-mini-y   the mini player's distance from its corner (default 16px)

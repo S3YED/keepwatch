@@ -93,10 +93,10 @@ const LOAD_TIMEOUT_MS = 15_000;
 const AUTOPLAY_GRACE_MS = 3_500;
 /** Controls fade out after this long without pointer movement while playing. */
 const IDLE_MS = 2_500;
+/** How long positions from before a jump may still arrive from an embedded player. */
+const SEEK_SETTLE_MS = 1500;
 const REWIND_SEC = 10;
 const DEFAULT_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-
-const sessionId = randomId;
 
 function prefersNoAutoplay(): boolean {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -169,6 +169,34 @@ function readSpeeds(host: HTMLElement): number[] {
     .filter((n) => n >= 0.25 && n <= 4);
 }
 
+/** A session's state at the start. Every init gets a new one, so a second video never inherits the first one's flags. */
+function newSession() {
+  return {
+    sid: randomId(),
+    /** The provider is loaded and takes commands. */
+    ready: false,
+    /** The video has played at least once (muted or not). */
+    started: false,
+    /** Sound is on now: only these seconds count as watched. */
+    audible: false,
+    /** The viewer asked for sound (a click); the browser may still refuse it. */
+    wantsSound: false,
+    restartOnUnmute: false,
+    startAt: 0,
+    last: 0,
+    savedAt: 0,
+    furthest: 0,
+    watched: 0,
+    beatAtWatched: 0,
+    unmuted: false,
+    resumed: false,
+    ctaShown: false,
+    ctaClicked: false,
+    completed: false,
+    milestones: new ProgressMilestones(),
+  };
+}
+
 export class KeepWatchElement extends HTMLElement {
   static observedAttributes = ["src", "variants"];
 
@@ -215,6 +243,8 @@ export class KeepWatchElement extends HTMLElement {
   /** The viewer closed the mini player: it stays closed for this page view. */
   private miniDismissed = false;
   private resumeAt: number | null = null;
+  /** A jump under way: where to, and until when an old position may still come in. */
+  private jump: { to: number; until: number } | null = null;
   private loadTimer = 0;
   private graceTimer = 0;
   private idleTimer = 0;
@@ -229,30 +259,7 @@ export class KeepWatchElement extends HTMLElement {
   private posterSrc = "";
 
   /** One viewing session: what gets reported. */
-  private s = {
-    sid: "",
-    /** The provider is loaded and takes commands. */
-    ready: false,
-    /** The video has played at least once (muted or not). */
-    started: false,
-    /** Sound is on now: only these seconds count as watched. */
-    audible: false,
-    /** The viewer asked for sound (a click); the browser may still refuse it. */
-    wantsSound: false,
-    restartOnUnmute: false,
-    startAt: 0,
-    last: 0,
-    savedAt: 0,
-    furthest: 0,
-    watched: 0,
-    beatAtWatched: 0,
-    unmuted: false,
-    resumed: false,
-    ctaShown: false,
-    ctaClicked: false,
-    completed: false,
-    milestones: new ProgressMilestones(),
-  };
+  private s = newSession();
 
   constructor() {
     super();
@@ -334,6 +341,17 @@ export class KeepWatchElement extends HTMLElement {
     this.track = null;
     this.corner = null;
     this.miniDismissed = false;
+    this.s = newSession();
+    // The length and position belong to one video: kept, they would misplace the next one's bar and resume point.
+    this.duration = 0;
+    this.time = 0;
+    this.muted = true;
+    this.rate = 1;
+    this.rateLocked = false;
+    this.resumeAt = null;
+    this.jump = null;
+    this.ctaWindow = false;
+    this.hiddenPause = false;
     const expires = Date.parse(this.getAttribute("expires") ?? "");
     if (Number.isFinite(expires) && Date.now() >= expires) {
       this.setPhase("expired");
@@ -356,7 +374,6 @@ export class KeepWatchElement extends HTMLElement {
     save(this.video, { variant: this.variant.id });
     if (ctaVisible(saved.furthest, this.ctaAt)) unlockGates();
 
-    this.s = { ...this.s, sid: sessionId(), ready: false, started: false, furthest: 0, watched: 0, beatAtWatched: 0, milestones: new ProgressMilestones() };
     this.cleanups.push(onAudioClaimed(this, () => void this.media?.pause().catch(() => {})));
     this.readExtras();
     this.fetchMeta();
@@ -488,10 +505,12 @@ export class KeepWatchElement extends HTMLElement {
     this.posterSrc = poster ?? "";
     if (poster) this.poster.src = poster;
     if (!v || !this.provider?.meta) return;
+    const gen = this.gen;
     this.provider
       .meta(v.source)
       .then((meta) => {
-        if (!meta) return;
+        // Answered after a change of `src`: it describes the previous video.
+        if (!meta || gen !== this.gen) return;
         if (!poster && meta.poster) {
           this.posterSrc = meta.poster;
           this.render();
@@ -505,9 +524,17 @@ export class KeepWatchElement extends HTMLElement {
 
   // ------------------------------------------------------------ lifecycle
 
+  /** What plays, without a signed URL's query: that differs on every page view. */
+  private get playing(): string {
+    const source = this.variant?.source;
+    return source ? `${source.provider}:${source.id.split(/[?#]/)[0]}` : "";
+  }
+
   private begin(trigger: "auto" | "click") {
     const mode = this.getAttribute("resume") ?? "ask";
-    const at = mode === "off" ? null : resumeFrom(load(this.video).pos, this.duration || Number.POSITIVE_INFINITY);
+    const saved = load(this.video);
+    const stored = saved.source === this.playing ? saved.duration : undefined;
+    const at = mode === "off" ? null : resumeFrom(saved.pos, this.duration || stored || Number.POSITIVE_INFINITY);
     if (at !== null && this.controllable) {
       if (mode === "auto") {
         this.start({ sound: trigger === "click", at, resumed: true });
@@ -577,7 +604,7 @@ export class KeepWatchElement extends HTMLElement {
             return;
           }
           s.completed = true;
-          save(this.video, { pos: this.duration });
+          save(this.video, { pos: this.duration, duration: this.duration, source: this.playing });
           this.beat();
           this.emit("ended");
           if (this.getAttribute("end") === "loop") {
@@ -661,10 +688,20 @@ export class KeepWatchElement extends HTMLElement {
     if (first || next === "playing") this.emit("play");
   }
 
+  /** The most video between two positions: they arrive up to a second apart, and at 2x that second holds two. */
+  private get stride(): number {
+    return 1.5 * Math.max(1, this.rate);
+  }
+
   private tick(seconds: number, duration: number) {
     const v = this.variant!;
     const s = this.s;
     if (duration > 0) this.duration = duration;
+    if (this.jump) {
+      // An embed reports its old position until the jump lands. Counted, it would open the offer too early.
+      if (Math.abs(seconds - this.jump.to) > this.stride && performance.now() < this.jump.until) return;
+      this.jump = null;
+    }
     this.time = seconds;
     this.paintProgress();
     this.captionsView.update(seconds);
@@ -677,13 +714,13 @@ export class KeepWatchElement extends HTMLElement {
     if (!s.audible) return;
     const previous = s.last;
     const delta = seconds - previous;
-    const watched = delta > 0 && delta < 1.5;
+    const watched = delta > 0 && delta < this.stride;
     if (watched) s.watched += delta;
     s.last = seconds;
     s.furthest = Math.max(s.furthest, Math.floor(seconds));
     if (seconds - s.savedAt >= 2 || seconds < s.savedAt) {
       s.savedAt = seconds;
-      save(this.video, { variant: v.id, pos: seconds });
+      save(this.video, { variant: v.id, pos: seconds, ...(this.duration > 0 ? { duration: this.duration, source: this.playing } : {}) });
     }
     this.checkCta(Math.max(s.furthest, load(this.video).furthest));
     const inWindow = this.ctaInWindow();
@@ -802,6 +839,7 @@ export class KeepWatchElement extends HTMLElement {
     if (restart) {
       s.last = 0;
       this.time = 0;
+      this.expectJump(0);
     }
     this.muted = false;
     claimAudio(this);
@@ -837,6 +875,7 @@ export class KeepWatchElement extends HTMLElement {
     this.s.last = to;
     this.time = to;
     this.paintProgress();
+    this.expectJump(to);
     void media.seek(to).catch(() => {});
   };
 
@@ -853,9 +892,14 @@ export class KeepWatchElement extends HTMLElement {
     this.time = target;
     this.paintProgress();
     this.captionsView.update(target);
+    this.expectJump(target);
     void media.seek(target).catch(() => {});
     this.emit("seek", { from, to: target });
     this.syncChapter();
+  }
+
+  private expectJump(to: number) {
+    this.jump = { to, until: performance.now() + SEEK_SETTLE_MS };
   }
 
   private chapterList(): Chapter[] {

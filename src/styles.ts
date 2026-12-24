@@ -6,7 +6,7 @@
  *   --kw-chrome       control pill background          (default: the accent, 78%)
  *   --kw-bar          progress fill                    (default #fff)
  *   --kw-radius       frame corners                    (default 16px)
- *   --kw-font         font family                      (default inherit)
+ *   --kw-font         font family                      (default the system sans; to follow the page: `keep-watch { font-family: inherit }`)
  *   --kw-aspect       aspect ratio                     (default 16 / 9)
  *   --kw-captions-size, --kw-captions-color, --kw-captions-bg   the captions
  *   --kw-mini-x, --kw-mini-y   the mini player's distance from its corner (default 16px)
@@ -29,7 +29,7 @@ export const CSS = /* css */ `
   overflow: hidden;
   background: #000;
   color: var(--_on);
-  font-family: var(--kw-font, inherit);
+  font-family: var(--kw-font, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
   isolation: isolate;
   -webkit-tap-highlight-color: transparent;
 }
@@ -238,6 +238,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset:
   .menu.list button { min-height: 34px; }
   .time { display: none; }
   .card { width: 78%; }
+  /* All seven buttons fit down to a 240px player, and are as large as the width allows for a thumb. */
+  .controls { gap: 4px; }
+  .group, .group.wide { gap: 0; height: 40px; padding: 0 2px; }
+  .ctl, .ctl.chip { flex: none; width: clamp(26px, 12cqi, 40px); height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

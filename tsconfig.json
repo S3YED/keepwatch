@@ -26,6 +26,7 @@
     "src",
     "build.ts",
     "builder",
-    "scripts"
+    "scripts",
+    "tests"
   ]
 }

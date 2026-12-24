@@ -169,7 +169,7 @@ const SID = /^[A-Za-z0-9_-]{16,64}$/;
 /** Exactly what `randomId()` in viewer.ts makes: 32 of [0-9a-z]. Viewer and conversion ids. */
 export const RANDOM_ID = /^[0-9a-z]{32}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const HOST = /^[a-z0-9.-]{1,120}$/;
+export const HOST = /^[a-z0-9.-]{1,120}$/;
 const LOCALE = /^[a-z]{2}$/;
 /** Longer than any VSL anyone would ship, so a nonsense number cannot skew a chart. */
 const MAX_SEC = 4 * 60 * 60;
@@ -248,8 +248,8 @@ export function parseBeat(raw: unknown): Beat | null {
  * Its own message on the same `collect` endpoint, told apart by `kind`.
  *
  * Unverified, like any pixel: the browser reports it and anyone can send
- * one. Store it marked as browser-reported. A server-to-server postback
- * signed with a per-site secret is what would make revenue trustworthy.
+ * one. Store it marked as browser-reported. Revenue you can trust comes from
+ * the shop's server, signed: see sales.ts.
  */
 export type Conversion = {
   kind: "conversion";
@@ -281,10 +281,10 @@ const CURRENCY = /^[A-Z]{3}$/;
 const ORDER_ID = /^[A-Za-z0-9._:#/-]{1,64}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** A sale value as stored: finite, 0 to MAX_VALUE, rounded to cents. Null otherwise. */
-export function money(value: unknown): number | null {
+/** A sale value as stored: finite, 0 to `max`, rounded to cents. Null otherwise. */
+export function money(value: unknown, max = MAX_VALUE): number | null {
   const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > MAX_VALUE) return null;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > max) return null;
   return Math.round(n * 100) / 100;
 }
 

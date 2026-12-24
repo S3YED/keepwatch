@@ -4,6 +4,8 @@
  * Validate with `parseBeat`, store with `mergeBeat`, chart with `summarise`.
  * Sales: `parseConversion`, stored once per `conversionKey`, marked as
  * browser-reported (unverified), at most MAX_CONVERSIONS_PER_VIEWER_PER_DAY per viewer.
+ * Revenue you can trust: `signSale` on the shop's server, `verifySale` and
+ * `settleSale` in the collector.
  * `parseSource` and `plainUrl` are here too, for server-rendered fallback embeds.
  */
 export {
@@ -23,6 +25,22 @@ export {
   type Stats,
   type ViewMeasures,
 } from "./core.ts";
+export {
+  MIN_SECRET_LENGTH,
+  MAX_SALE_VALUE,
+  SALE_MAX_BYTES,
+  SIGNATURE_HEADER,
+  SIGNATURE_TOLERANCE_SEC,
+  salesTotals,
+  settleSale,
+  signSale,
+  verifySale,
+  type SaleCheck,
+  type SaleInput,
+  type SaleRow,
+  type SalesTotal,
+  type SignedSale,
+} from "./sales.ts";
 export { parseSource, plainUrl, providerName, type Source } from "./sources.ts";
 export { FIELDS, configToAttributes, elementHtml, embedCode, validateConfig, type KeepwatchConfig } from "./config.ts";
 

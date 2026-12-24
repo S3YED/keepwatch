@@ -7,7 +7,13 @@ import { GATE_CSS } from "./styles.ts";
  * video and only forgets on reload.
  */
 
-export type Saved = { variant?: string; pos: number; furthest: number };
+export type Saved = {
+  variant?: string;
+  pos: number;
+  furthest: number;
+  /** The video's length as last played, so a reload knows whether `pos` was the end before the video loads. */
+  duration?: number;
+};
 
 const key = (video: string) => `keepwatch:${video}`;
 
@@ -20,6 +26,7 @@ export function load(video: string): Saved {
         variant: typeof r.variant === "string" ? r.variant : undefined,
         pos: typeof r.pos === "number" ? r.pos : 0,
         furthest: typeof r.furthest === "number" ? r.furthest : 0,
+        duration: typeof r.duration === "number" && r.duration > 0 ? r.duration : undefined,
       };
     }
   } catch {

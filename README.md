@@ -269,6 +269,7 @@ The reference collector and dashboard live in getclark.app (`/api/vsl`, `/admin/
 ```sh
 bun install
 bun test          # core rules
+bun run test:browser   # the player in real Chrome (needs Google Chrome and ffmpeg)
 bun run build     # dist/keepwatch.js (CDN), dist/index.js, dist/server.js, dist/react.js + types
 bunx serve .      # then open /demo
 ```

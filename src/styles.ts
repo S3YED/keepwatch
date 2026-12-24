@@ -238,6 +238,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset:
   .menu.list button { min-height: 34px; }
   .time { display: none; }
   .card { width: 78%; }
+  /* All seven buttons fit down to a 240px player, and are as large as the width allows for a thumb. */
+  .controls { gap: 4px; }
+  .group, .group.wide { gap: 0; height: 40px; padding: 0 2px; }
+  .ctl, .ctl.chip { flex: none; width: clamp(26px, 12cqi, 40px); height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

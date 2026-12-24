@@ -1,4 +1,4 @@
-import { HOST, MAX_VALUE, currencyCode, money, orderId, type Conversion } from "./core.ts";
+import { HOST, currencyCode, money, orderId, type Conversion } from "./core.ts";
 
 /**
  * Signed sales reports: the shop's server tells the collector about an order,
@@ -7,13 +7,17 @@ import { HOST, MAX_VALUE, currencyCode, money, orderId, type Conversion } from "
  * Node 20+, Bun, Deno and edge functions.
  *
  * A report is the whole state of one order (paid so much, refunded so much),
- * not an event. Sending it again changes nothing, and the newest one wins.
+ * not an event. Sending it again changes nothing and the newest one wins, but
+ * a refund only goes up: a payment webhook that comes twice is signed again,
+ * later than the refund, and must not turn it back into revenue.
  */
 
 export const SIGNATURE_HEADER = "keepwatch-signature";
 /** How far a report's clock may be off, either way. After this a captured report is worthless. */
 export const SIGNATURE_TOLERANCE_SEC = 300;
 export const SALE_MAX_BYTES = 1024;
+/** Far above a browser claim's limit: the shop vouches for it, and 1,500,000 rupiah is an ordinary order. */
+export const MAX_SALE_VALUE = 1_000_000_000;
 /** Shorter is a mistake (an empty variable, a password), and is refused on both sides. */
 export const MIN_SECRET_LENGTH = 32;
 /** Two while a secret is being replaced; more is not a rotation. */
@@ -57,8 +61,8 @@ function parseSale(raw: unknown): SignedSale | null {
   if (typeof r.site !== "string" || !HOST.test(r.site)) return null;
   if (typeof r.orderHash !== "string" || !SHA256_HEX.test(r.orderHash)) return null;
   if (typeof r.value !== "number" || typeof r.refunded !== "number") return null;
-  const value = money(r.value);
-  const refunded = money(r.refunded);
+  const value = money(r.value, MAX_SALE_VALUE);
+  const refunded = money(r.refunded, MAX_SALE_VALUE);
   const currency = currencyCode(r.currency);
   if (value === null || refunded === null || currency === null || refunded > value) return null;
   return { kind: "sale", site: r.site, orderHash: r.orderHash, value, currency, refunded };
@@ -69,7 +73,7 @@ function parseSale(raw: unknown): SignedSale | null {
  * Throws on bad input, so a wrong amount is noticed where it is made.
  */
 export async function signSale(input: SaleInput, secret: string, now = Date.now()): Promise<{ body: string; headers: Record<string, string> }> {
-  if (secret.length < MIN_SECRET_LENGTH) throw new Error(`keepwatch: the secret needs at least ${MIN_SECRET_LENGTH} characters`);
+  if (typeof secret !== "string" || secret.length < MIN_SECRET_LENGTH) throw new Error(`keepwatch: the secret needs at least ${MIN_SECRET_LENGTH} characters`);
   const id = orderId(input.orderId);
   if (id === null) throw new Error("keepwatch: orderId must be 1 to 64 letters, digits or . _ : # / -");
   const site = input.site.toLowerCase();
@@ -81,7 +85,7 @@ export async function signSale(input: SaleInput, secret: string, now = Date.now(
     currency: input.currency,
     refunded: input.refunded ?? 0,
   });
-  if (!sale) throw new Error(`keepwatch: needs a hostname, a value of 0 to ${MAX_VALUE}, a 3-letter currency, and no more refunded than paid`);
+  if (!sale) throw new Error(`keepwatch: needs a hostname, a value of 0 to ${MAX_SALE_VALUE}, a 3-letter currency, and no more refunded than paid`);
   const body = JSON.stringify(sale);
   const t = Math.floor(now / 1000);
   const mac = hex(await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), encoder.encode(`${t}.${body}`)));
@@ -120,7 +124,7 @@ function readHeader(header: string | null): { t: number; macs: string[] } | null
 export async function verifySale(
   body: string,
   header: string | null,
-  secretsFor: (site: string) => readonly string[] | Promise<readonly string[]>,
+  secretsFor: (site: string) => readonly string[] | undefined | Promise<readonly string[] | undefined>,
   now = Date.now(),
 ): Promise<SaleCheck> {
   if (encoder.encode(body).length > SALE_MAX_BYTES) return { ok: false, reason: "too-large" };
@@ -135,7 +139,9 @@ export async function verifySale(
   }
   const sale = parseSale(raw);
   if (!sale) return { ok: false, reason: "bad-sale" };
-  const secrets = (await secretsFor(sale.site)).filter((s) => typeof s === "string" && s.length >= MIN_SECRET_LENGTH);
+  // Anyone can name a site we do not know: a lookup that finds nothing must refuse, not throw.
+  const found = await secretsFor(sale.site);
+  const secrets = (Array.isArray(found) ? found : []).filter((s) => typeof s === "string" && s.length >= MIN_SECRET_LENGTH);
   if (!secrets.length) return { ok: false, reason: "unknown-site" };
   const signed = encoder.encode(`${signature.t}.${body}`);
   for (const secret of secrets) {
@@ -173,11 +179,12 @@ export type SaleRow = {
 export function settleSale(row: SaleRow | null, report: Conversion | { sale: SignedSale; at: number }): SaleRow {
   if ("sale" in report) {
     const { sale, at } = report;
-    if (row?.signedAt != null) {
-      if (at < row.signedAt) return row;
-      // Two reports in the same second: money that went back stays back.
-      if (at === row.signedAt && sale.refunded < row.refunded) return row;
-    }
+    // Money that went back stays back, whichever report is newer: a repeated "paid" is signed
+    // after the refund, and the clocks of two shop servers differ.
+    const known = row?.signedAt != null && row.currency === sale.currency ? row.refunded : 0;
+    const refunded = Math.max(known, sale.refunded);
+    if (row?.signedAt != null && at < row.signedAt)
+      return row.currency === sale.currency ? { ...row, refunded: Math.min(refunded, row.value) } : row;
     return {
       ...row,
       site: sale.site,
@@ -185,7 +192,7 @@ export function settleSale(row: SaleRow | null, report: Conversion | { sale: Sig
       source: "server",
       value: sale.value,
       currency: sale.currency,
-      refunded: sale.refunded,
+      refunded: Math.min(refunded, sale.value),
       signedAt: at,
     };
   }

@@ -27,6 +27,7 @@ export {
 } from "./core.ts";
 export {
   MIN_SECRET_LENGTH,
+  MAX_SALE_VALUE,
   SALE_MAX_BYTES,
   SIGNATURE_HEADER,
   SIGNATURE_TOLERANCE_SEC,

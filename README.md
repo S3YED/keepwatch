@@ -260,7 +260,7 @@ It goes to the same `collect` endpoint as the beats, with `kind: "conversion"`. 
 
 A browser can fake that message. For revenue you can trust, the shop's server also reports the order, signed with a secret per site: `signSale` in the shop, `verifySale` and `settleSale` in the collector, from `keepwatch/server`. See [docs/EVENTS.md](docs/EVENTS.md#signed-sale).
 
-A conversion is **reported by the browser and unverified**, like any pixel: anyone who can reach the collector can send one. Show it as such. Trustworthy revenue needs a server-to-server postback signed with a per-site secret, which is not built yet.
+A conversion is **reported by the browser and unverified**, like any pixel: anyone who can reach the collector can send one. Show it as such.
 
 Every field, type and trigger is in [docs/EVENTS.md](docs/EVENTS.md).
 

@@ -45,6 +45,8 @@ test("without the site's secret nothing gets in", async () => {
   // Another customer's valid secret does not sign for this shop.
   expect(await reason(sale(), byHand(sale(), OTHER))).toBe("wrong-signature");
   expect(await reason(sale({ site: "nobody.test" }), byHand(sale({ site: "nobody.test" })))).toBe("unknown-site");
+  // A lookup that finds nothing refuses the report; it does not crash the collector.
+  expect(await verifySale(sale(), byHand(sale()), () => undefined, NOW)).toEqual({ ok: false, reason: "unknown-site" });
   // An empty or short secret in the collector's config is no secret.
   for (const weak of ["", "short"]) {
     const r = await verifySale(sale(), byHand(sale(), weak), () => [weak], NOW);
@@ -74,11 +76,13 @@ test("malformed headers are refused", async () => {
 
 test("a report with a bad field is refused whole, even when signed", async () => {
   for (const bad of [
-    sale({ kind: "conversion" }), sale({ value: "497" }), sale({ value: -1 }), sale({ value: 100_001 }), sale({ value: null }),
+    sale({ kind: "conversion" }), sale({ value: "497" }), sale({ value: -1 }), sale({ value: 1_000_000_001 }), sale({ value: null }),
     sale({ currency: "euro" }), sale({ refunded: 498 }), sale({ refunded: -1 }), sale({ refunded: undefined }),
     sale({ orderHash: "order-1042" }), sale({ orderId: "order-1042" }), sale({ site: "Shop.test/x" }), "[]", "null", "{", "",
   ])
     expect(await reason(bad, byHand(bad))).toBe("bad-sale");
+  // A browser claim stops at 100,000; an ordinary order in rupiah does not.
+  expect((await signed({ value: 1_500_000, currency: "IDR" })).sale.value).toBe(1_500_000);
   const big = sale({ note: "x".repeat(1100) });
   expect(await reason(big, byHand(big))).toBe("too-large");
 });
@@ -92,6 +96,7 @@ test("while a secret is replaced both work, afterwards only the new one", async 
 
 test("signing refuses bad input instead of sending it", async () => {
   await expect(signSale(order, "", NOW)).rejects.toThrow("secret");
+  await expect(signSale(order, undefined as unknown as string, NOW)).rejects.toThrow("at least 32");
   await expect(signSale({ ...order, orderId: "jan@example.com" }, SECRET, NOW)).rejects.toThrow("orderId");
   await expect(signSale({ ...order, value: Number.NaN }, SECRET, NOW)).rejects.toThrow("value");
   await expect(signSale({ ...order, refunded: 500 }, SECRET, NOW)).rejects.toThrow("refunded");
@@ -130,6 +135,21 @@ test("repeats, late arrivals and refunds: the newest state of an order wins", as
   expect(settleSale(refunded, paid)).toEqual(refunded);
   const sameSecond = await signed({ refunded: 100 });
   expect(settleSale(settleSale(null, sameSecond), paid).refunded).toBe(100);
+});
+
+test("a refund survives a payment webhook that comes again, and clocks that differ", async () => {
+  const minute = 60_000;
+  const refunded = settleSale(settleSale(null, await signed()), await signed({ refunded: 497 }, NOW + 60 * minute));
+  // Delivered again by the payment provider: the shop signs it afresh, an hour after the refund.
+  const again = settleSale(refunded, await signed({}, NOW + 120 * minute));
+  expect(again.refunded).toBe(497);
+  expect(salesTotals([again]).EUR!.signed.value).toBe(0);
+  // "Paid" signed by a server that runs 200 s ahead, the refund a minute later by one that is right.
+  const ahead = settleSale(null, await signed({}, NOW + 200_000));
+  expect(settleSale(ahead, await signed({ refunded: 497 }, NOW + minute))).toEqual({ ...ahead, refunded: 497 });
+  // A corrected amount still wins, and is never less than zero after the refund.
+  const lower = settleSale(refunded, await signed({ value: 400 }, NOW + 120 * minute));
+  expect([lower.value, lower.refunded]).toEqual([400, 400]);
 });
 
 test("totals keep signed revenue apart from claims, per currency, refunds taken off", async () => {

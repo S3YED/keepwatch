@@ -83,14 +83,14 @@ or, without a script of your own:
 
 ## Signed sale
 
-What the shop's server sends, so a browser cannot fake revenue. `POST` as JSON, at most `SALE_MAX_BYTES` (1024), with a `keepwatch-signature` header. It is the whole state of one order, not an event: send it when the order is paid, and again after a refund. Repeats change nothing and the newest one wins.
+What the shop's server sends, so a browser cannot fake revenue. `POST` as JSON, at most `SALE_MAX_BYTES` (1024), with a `keepwatch-signature` header. It is the whole state of one order, not an event: send it when the order is paid, and again after a refund. Repeats change nothing and the newest one wins, except that `refunded` never goes down: a payment webhook that arrives twice does not undo a refund. A refund that fails afterwards has to be corrected in the collector.
 
 | Field | Type | Notes |
 |---|---|---|
 | `kind` | `"sale"` | Required. |
 | `site` | string, hostname, max 120 | The thank-you page's hostname, exactly as `location.hostname` gives it (`www.` included). Required. |
 | `orderHash` | string, `[0-9a-f]{64}` | SHA-256 hex of `keepwatch:<site>:<order id>`, with the same order id the thank-you page passes. That is what joins the money to the viewer. Required. |
-| `value` | number, 0 to 100000 | What was paid, major unit. Required. |
+| `value` | number, 0 to 1000000000 | What was paid, major unit, rounded to 2 decimals. Required. |
 | `currency` | string, `[A-Z]{3}` | Required. |
 | `refunded` | number, 0 to `value` | Paid back so far, in total. `0` when nothing. Required. |
 
@@ -102,7 +102,8 @@ const { body, headers } = await signSale(
   { site: "shop.example", orderId: "order-1042", value: 497, currency: "EUR" },
   process.env.KEEPWATCH_SECRET,
 );
-await fetch("https://collector.example/sales", { method: "POST", body, headers });
+const res = await fetch("https://collector.example/sales", { method: "POST", body, headers });
+if (!res.ok) throw new Error(`Sale not reported: ${res.status}`); // so your webhook is retried
 ```
 
 In the collector:

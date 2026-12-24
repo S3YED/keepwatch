@@ -2,7 +2,7 @@
 
 Everything Keepwatch sends or dispatches, with every field, its type and when it fires. The validators in `src/core.ts` (`parseBeat`, `parseConversion`, exported from `keepwatch/server`) are the source of truth; this page describes them.
 
-Keepwatch sends two messages to a collector and dispatches DOM events for pixels and tag managers. Nothing it sends holds personal data: no cookie, no IP, no user agent, no name or email. The viewer id is random and first-party.
+The player sends two messages to a collector and dispatches DOM events for pixels and tag managers. Nothing it sends holds personal data: no cookie, no IP, no user agent, no name or email. The viewer id is random and first-party.
 
 ## Transport
 
@@ -43,7 +43,7 @@ A slug is lower case, `[a-z0-9][a-z0-9-]{0,39}`. A missing boolean reads as `fal
 
 A sale, sent from a thank-you page. Validated by `parseConversion`, capped at `CONVERSION_MAX_BYTES` (1024). Strict: a message with any malformed field is refused whole, since a wrong number in revenue is worse than a missing one. Store each one under `conversionKey(c)`, which is unique: `order:<site>:<orderHash>` when there is an order hash, otherwise `cid:<cid>`.
 
-**Unverified.** A conversion is reported by the browser, like any pixel. `Origin` keeps honest pages apart but is not authentication: anyone who can reach the collector can send a conversion, with any value, or send an order's hash first. A collector should store it marked as browser-reported (getclark.app stores `source: "browser"` and labels it "reported by the browser, unverified"), refuse values above `MAX_VALUE` (100000), and cap each viewer id at `MAX_CONVERSIONS_PER_VIEWER_PER_DAY` (5) per 24 hours. Revenue you can trust needs a server-to-server postback from the shop, signed with a per-site secret; that is a planned follow-up and needs the site owner to issue the secret.
+**Unverified.** A conversion is reported by the browser, like any pixel. `Origin` keeps honest pages apart but is not authentication: anyone who can reach the collector can send a conversion, with any value, or send an order's hash first. A collector should store it marked as browser-reported (getclark.app stores `source: "browser"` and labels it "reported by the browser, unverified"), refuse values above `MAX_VALUE` (100000), and cap each viewer id at `MAX_CONVERSIONS_PER_VIEWER_PER_DAY` (5) per 24 hours. Revenue you can trust needs a server-to-server postback from the shop, signed with a per-site secret: see Signed sale below.
 
 Fires: once per `keepwatch.convert()` call or `<keep-watch-convert>` element, unless this browser already sent the same conversion (below).
 
@@ -80,6 +80,49 @@ or, without a script of your own:
 - `video` and `variant`: always the last video this browser started on this site (stored in localStorage when playback starts). With no such video, or no storage, the conversion is sent without them.
 - `id`: hashed before sending (above). Letters, digits and `. _ : # / -`, 1 to 64.
 - Dedupe in the browser, recorded only after the send succeeded (`sendBeacon` accepted it, or `fetch` went out without a network error), so a failed send is retried on reload. An order is sent once per browser for 30 days. Without an order hash, the same value and currency on the same page path is sent once within 30 minutes (`UNNAMED_TTL_MS`): a reload does not count twice, a second purchase the next day does count. The tradeoff: without an order id, a thank-you page reloaded after 30 min counts again; pass an order id to dedupe for good. Without an order id the `cid` is deterministic: the first 32 hex characters of SHA-256 of the viewer id, the dedupe key and the 30-minute window number (`windowCid`). Two tabs, or a retry, in the same window send the same `cid` with no cross-tab lock, and the collector stores the sale once. Two sends either side of a window boundary get different cids. Without SubtleCrypto it falls back to a random `cid` kept in `keepwatch/cids` for the window, which two tabs racing can still split. Two overlapping calls for the same sale send once: the second resolves `false` while the first is in flight, and a failed first send releases it for a retry. With storage blocked, dedupe holds for the page view only; the collector's `conversionKey` still stores each order once.
+
+## Signed sale
+
+What the shop's server sends, so a browser cannot fake revenue. `POST` as JSON, at most `SALE_MAX_BYTES` (1024), with a `keepwatch-signature` header. It is the whole state of one order, not an event: send it when the order is paid, and again after a refund. Repeats change nothing and the newest one wins.
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | `"sale"` | Required. |
+| `site` | string, hostname, max 120 | The thank-you page's hostname, exactly as `location.hostname` gives it (`www.` included). Required. |
+| `orderHash` | string, `[0-9a-f]{64}` | SHA-256 hex of `keepwatch:<site>:<order id>`, with the same order id the thank-you page passes. That is what joins the money to the viewer. Required. |
+| `value` | number, 0 to 100000 | What was paid, major unit. Required. |
+| `currency` | string, `[A-Z]{3}` | Required. |
+| `refunded` | number, 0 to `value` | Paid back so far, in total. `0` when nothing. Required. |
+
+The header is `t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256, keyed with the site's secret, over `<t>.<raw body>`. More than 300 seconds off is refused. Any language can make it; with Keepwatch it is:
+
+```js
+import { signSale } from "keepwatch/server"; // on the shop's server, after the payment is confirmed
+const { body, headers } = await signSale(
+  { site: "shop.example", orderId: "order-1042", value: 497, currency: "EUR" },
+  process.env.KEEPWATCH_SECRET,
+);
+await fetch("https://collector.example/sales", { method: "POST", body, headers });
+```
+
+In the collector:
+
+```js
+import { conversionKey, settleSale, verifySale } from "keepwatch/server";
+const body = await request.text(); // raw: the signature covers these exact bytes
+const check = await verifySale(body, request.headers.get("keepwatch-signature"), secretsForSite);
+if (!check.ok) return new Response(null, { status: 401 }); // log check.reason, do not send it
+const key = conversionKey({ ...check.sale, cid: "" });
+// in one transaction: read the row at `key`, write settleSale(row, check)
+```
+
+Rules for a collector:
+
+- **One secret per site, server side only.** At least 32 characters, for example from `openssl rand -hex 32`. Shorter ones are refused, so an empty variable never becomes a valid secret. A site's secret signs for that site alone. To replace one, let `secretsForSite` return both until the shop has switched.
+- **The shop decides the money.** `settleSale` also takes a browser conversion (`parseConversion`). The two arrive in either order and end as one row: value, currency and refund from the shop, viewer and video from the browser. A browser that names a real order with a made-up amount never changes a signed row.
+- **Only `source: "server"` is revenue.** `salesTotals` keeps it apart from what only a browser claimed.
+- **What stays unverified:** which viewer and video an order belongs to. That is still the browser's word. A signature proves the amount, not the attribution.
+- Do not check `Origin` here (a server sends none), and do not apply the per-viewer cap.
 
 ## Viewer id and returning viewers
 

@@ -23,3 +23,11 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run build
+      # Bun's default discovery skips player.browser.ts. Use the build above
+      # and the runner's Chrome and ffmpeg with a fresh directory for clips.
+      - name: Test player playback in Chrome
+        if: hashFiles('tests/browser/player.browser.ts') != ''
+        run: |
+          TMPDIR="$(mktemp -d "$RUNNER_TEMP/keepwatch.XXXXXXXX")"
+          export TMPDIR
+          bun test --timeout 45000 ./tests/browser/player.browser.ts

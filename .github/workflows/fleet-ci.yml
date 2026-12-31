@@ -1,21 +1,59 @@
 name: Keepwatch fleet CI
 
-# Dispatch on the reviewed same-repository branch. Enable only after an
-# isolated repo runner has the keepwatch-ci label and Bun 1.4.2 installed.
+# Dispatch from main. Enable only on an isolated keepwatch-ci runner
+# with Bun 1.4.2, GitHub CLI, Chrome and ffmpeg.
 on:
   workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Owner PR number (0 for main)
+        type: number
+        default: 0
+        required: true
+      reviewed_sha:
+        description: Full reviewed head SHA for a PR (leave empty for main)
+        type: string
+        required: false
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   verify:
-    if: github.actor == github.repository_owner && vars.KEEPWATCH_FLEET_CI_ENABLED == 'true'
+    if: >-
+      github.repository == 'S3YED/keepwatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'S3YED' && github.triggering_actor == 'S3YED' &&
+      vars.KEEPWATCH_FLEET_CI_ENABLED == 'true'
     runs-on: [self-hosted, keepwatch-ci]
     timeout-minutes: 15
     steps:
+      - name: Resolve the reviewed source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pull_request }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PR" == 0 ]]; then
+            [[ -z "$REVIEWED_SHA" ]] || exit 1
+            sha=$GITHUB_SHA
+          else
+            [[ "$PR" =~ ^[1-9][0-9]*$ ]] || exit 1
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '
+              select(.state == "open" and .user.login == "S3YED"
+                and .head.repo.full_name == "S3YED/keepwatch") | .head.sha')
+            [[ "$sha" == "$REVIEWED_SHA" ]] || exit 1
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Testing $sha"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ steps.source.outputs.sha }}
           persist-credentials: false
       - name: Check Bun version
         run: test "$(bun --version)" = 1.4.2
